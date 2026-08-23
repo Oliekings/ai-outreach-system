@@ -82,17 +82,18 @@ def calculate_channel_metrics(data: dict) -> dict:
 
 def calculate_reply_metrics(data: dict) -> dict:
     """Calculate reply and conversion metrics"""
+    # ⚡ Bolt: Fused multiple loops into a single O(N) pass for performance
     reply_log = data.get("reply_log", {})
     replies = reply_log.get("replies", [])
 
     total = len(replies)
     by_intent = {}
+    by_status = {}
+
     for reply in replies:
         intent = reply.get("classification", {}).get("intent", "unknown")
         by_intent[intent] = by_intent.get(intent, 0) + 1
 
-    by_status = {}
-    for reply in replies:
         status = reply.get("status", "unknown")
         by_status[status] = by_status.get(status, 0) + 1
 
@@ -120,46 +121,48 @@ def calculate_reply_metrics(data: dict) -> dict:
 
 def calculate_lead_metrics(data: dict) -> dict:
     """Calculate lead pipeline metrics"""
+    # ⚡ Bolt: Consolidated multiple list comprehensions and iterations into a single O(N) loop for performance
     leads = data.get("leads", [])
     if not isinstance(leads, list):
         leads = []
 
     total = len(leads)
-    enriched = len([l for l in leads if l.get("enriched")])
-    with_email = len([l for l in leads if l.get("contact_email")])
-    with_wa = len([l for l in leads if l.get("contact_whatsapp")])
-    with_ig = len([l for l in leads if l.get("instagram", {}).get("found")])
-    with_fb = len([l for l in leads if l.get("facebook", {}).get("found")])
-    site_built = len([l for l in leads if l.get("site_built")])
+    enriched = 0
+    with_email = 0
+    with_wa = 0
+    with_ig = 0
+    with_fb = 0
+    site_built = 0
 
-    # By status
     by_status = {}
+    by_niche = {}
+    by_city = {}
+    sum_scores = 0
+
     for lead in leads:
+        if lead.get("enriched"): enriched += 1
+        if lead.get("contact_email"): with_email += 1
+        if lead.get("contact_whatsapp"): with_wa += 1
+        if lead.get("instagram", {}).get("found"): with_ig += 1
+        if lead.get("facebook", {}).get("found"): with_fb += 1
+        if lead.get("site_built"): site_built += 1
+
         status = lead.get("status", "active")
         by_status[status] = by_status.get(status, 0) + 1
 
-    # By niche
-    by_niche = {}
-    for lead in leads:
         niche = lead.get("niche", "unknown")
         by_niche[niche] = by_niche.get(niche, 0) + 1
 
-    # By city
-    by_city = {}
-    for lead in leads:
         city = lead.get("city", "unknown")
         by_city[city] = by_city.get(city, 0) + 1
 
-    # Enrichment score distribution
-    scores = []
-    for lead in leads:
         score_str = lead.get("enrichment_score", "0/8")
         try:
-            scores.append(int(score_str.split("/")[0]))
+            sum_scores += int(score_str.split("/")[0])
         except:
-            scores.append(0)
+            pass
 
-    avg_score = round(sum(scores) / max(len(scores), 1), 1)
+    avg_score = round(sum_scores / max(total, 1), 1)
 
     return {
         "total": total,
@@ -180,6 +183,7 @@ def calculate_lead_metrics(data: dict) -> dict:
 
 def calculate_revenue_metrics(data: dict) -> dict:
     """Calculate revenue pipeline metrics"""
+    # ⚡ Bolt: Consolidated multiple list iterations into a single pass
     try:
         from scale.niche_manager import NICHES
     except ImportError:
@@ -193,31 +197,34 @@ def calculate_revenue_metrics(data: dict) -> dict:
     full_price = services.get("full_package_ngn", 450000)
     retainer_price = services.get("monthly_retainer_ngn", 75000)
 
-    interested = [l for l in leads if l.get("status") == "interested"]
-    closed = [l for l in leads if l.get("status") == "closed"]
-
-    # Pipeline value calculation
+    interested_leads = 0
+    closed_deals = 0
     pipeline_value = 0
-    for lead in interested:
-        niche = lead.get("niche", "")
-        niche_cfg = NICHES.get(niche, {})
-        pipeline_value += niche_cfg.get("avg_deal_ngn", full_price)
+    actual_revenue = 0
 
-    # Actual revenue
-    actual_revenue = sum(l.get("deal_value_ngn", 0) for l in closed)
+    for lead in leads:
+        status = lead.get("status")
+        if status == "interested":
+            interested_leads += 1
+            niche = lead.get("niche", "")
+            niche_cfg = NICHES.get(niche, {})
+            pipeline_value += niche_cfg.get("avg_deal_ngn", full_price)
+        elif status == "closed":
+            closed_deals += 1
+            actual_revenue += lead.get("deal_value_ngn", 0)
 
     # Projected monthly retainer
-    projected_retainer = len(closed) * retainer_price
+    projected_retainer = closed_deals * retainer_price
 
     return {
         "pipeline_value_ngn": pipeline_value,
         "actual_revenue_ngn": actual_revenue,
         "monthly_retainer_ngn": projected_retainer,
         "annual_projected_ngn": actual_revenue + (projected_retainer * 12),
-        "interested_leads": len(interested),
-        "closed_deals": len(closed),
-        "avg_deal_size_ngn": int(pipeline_value / max(len(interested), 1)),
-        "close_rate_pct": round((len(closed) / max(len(leads), 1)) * 100, 2)
+        "interested_leads": interested_leads,
+        "closed_deals": closed_deals,
+        "avg_deal_size_ngn": int(pipeline_value / max(interested_leads, 1)),
+        "close_rate_pct": round((closed_deals / max(len(leads), 1)) * 100, 2)
     }
 
 

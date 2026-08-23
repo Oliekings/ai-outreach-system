@@ -1,0 +1,3 @@
+## 2024-05-24 - Flat JSON List Architecture Bottleneck
+**Learning:** Because this system uses a file-based JSON store, large flat JSON files are frequently loaded into memory as lists of dictionaries. Standard Pythonic list comprehensions (e.g., extracting subsets of leads with multiple `[l for l in leads if ...]`) create severe CPU bottlenecks and memory overhead by looping over these massive datasets repeatedly.
+**Action:** When analyzing or aggregating data across large JSON lists, always utilize **loop fusion**. Consolidate all metrics, filtering, and derivations into a single `O(N)` pass (e.g., one `for item in items:` loop) rather than multiple passes, even if it makes the code slightly more verbose.
