@@ -49,23 +49,30 @@ def calculate_channel_metrics(data: dict) -> dict:
         "facebook": ("fb_log", "messages")
     }
 
+    today = datetime.now().strftime("%Y-%m-%d")
+    week_start = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
+
     for channel, (log_key, entries_key) in channel_map.items():
         log = data.get(log_key, {})
         entries = log.get(entries_key, [])
 
         total = len(entries)
-        successful = sum(1 for e in entries if e.get("success"))
-        failed = sum(1 for e in entries if not e.get("success"))
+        successful = 0
+        failed = 0
+        today_sent = 0
+        week_sent = 0
 
-        # Today's metrics
-        today = datetime.now().strftime("%Y-%m-%d")
-        today_entries = [e for e in entries if e.get("date", "").startswith(today)]
-        today_sent = sum(1 for e in today_entries if e.get("success"))
-
-        # This week
-        week_start = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
-        week_entries = [e for e in entries if e.get("date", "") >= week_start]
-        week_sent = sum(1 for e in week_entries if e.get("success"))
+        for e in entries:
+            is_success = e.get("success")
+            if is_success:
+                successful += 1
+                date_str = e.get("date", "")
+                if date_str.startswith(today):
+                    today_sent += 1
+                if date_str >= week_start:
+                    week_sent += 1
+            else:
+                failed += 1
 
         metrics[channel] = {
             "total_sent": successful,
@@ -87,12 +94,13 @@ def calculate_reply_metrics(data: dict) -> dict:
 
     total = len(replies)
     by_intent = {}
+    by_status = {}
+
+    # ⚡ Bolt: Loop fusion - iterate replies once
     for reply in replies:
         intent = reply.get("classification", {}).get("intent", "unknown")
         by_intent[intent] = by_intent.get(intent, 0) + 1
 
-    by_status = {}
-    for reply in replies:
         status = reply.get("status", "unknown")
         by_status[status] = by_status.get(status, 0) + 1
 
@@ -104,7 +112,10 @@ def calculate_reply_metrics(data: dict) -> dict:
     ]:
         log = data.get(log_key, {})
         entries = log.get(entries_key, [])
-        total_sent += sum(1 for e in entries if e.get("success"))
+        # ⚡ Bolt: Loop fusion optimization previously added in calculate_channel_metrics handles this better, but we only need count here
+        for e in entries:
+            if e.get("success"):
+                total_sent += 1
 
     return {
         "total_replies": total,
@@ -125,34 +136,36 @@ def calculate_lead_metrics(data: dict) -> dict:
         leads = []
 
     total = len(leads)
-    enriched = len([l for l in leads if l.get("enriched")])
-    with_email = len([l for l in leads if l.get("contact_email")])
-    with_wa = len([l for l in leads if l.get("contact_whatsapp")])
-    with_ig = len([l for l in leads if l.get("instagram", {}).get("found")])
-    with_fb = len([l for l in leads if l.get("facebook", {}).get("found")])
-    site_built = len([l for l in leads if l.get("site_built")])
 
-    # By status
+    # ⚡ Bolt: Loop fusion - instead of O(10*N) iterations, we do a single O(N) pass
+    enriched = 0
+    with_email = 0
+    with_wa = 0
+    with_ig = 0
+    with_fb = 0
+    site_built = 0
     by_status = {}
+    by_niche = {}
+    by_city = {}
+    scores = []
+
     for lead in leads:
+        if lead.get("enriched"): enriched += 1
+        if lead.get("contact_email"): with_email += 1
+        if lead.get("contact_whatsapp"): with_wa += 1
+        if lead.get("instagram", {}).get("found"): with_ig += 1
+        if lead.get("facebook", {}).get("found"): with_fb += 1
+        if lead.get("site_built"): site_built += 1
+
         status = lead.get("status", "active")
         by_status[status] = by_status.get(status, 0) + 1
 
-    # By niche
-    by_niche = {}
-    for lead in leads:
         niche = lead.get("niche", "unknown")
         by_niche[niche] = by_niche.get(niche, 0) + 1
 
-    # By city
-    by_city = {}
-    for lead in leads:
         city = lead.get("city", "unknown")
         by_city[city] = by_city.get(city, 0) + 1
 
-    # Enrichment score distribution
-    scores = []
-    for lead in leads:
         score_str = lead.get("enrichment_score", "0/8")
         try:
             scores.append(int(score_str.split("/")[0]))
