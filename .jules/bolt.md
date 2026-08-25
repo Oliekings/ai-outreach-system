@@ -1,0 +1,3 @@
+## 2023-10-25 - Loop Fusion in JSON Store Architecture
+**Learning:** Because the system leverages a file-based JSON store, analyzing large datasets involves loading flat JSON lists directly into memory. Using multiple list comprehensions or passes over these large lists causes severe CPU bottlenecks during metrics and aggregations.
+**Action:** Always utilize loop fusion (consolidating multiple Python list comprehensions and iterations into a single O(N) pass) rather than multiple passes over flat lists.

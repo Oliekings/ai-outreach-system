@@ -6,7 +6,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 import sys
-sys.stdout.reconfigure(encoding='utf-8')
+
+sys.stdout.reconfigure(encoding="utf-8")
 
 os.makedirs("results/analytics", exist_ok=True)
 
@@ -22,7 +23,7 @@ def load_all_data() -> dict:
         "ig_log": "results/logs/instagram_log.json",
         "fb_log": "results/logs/facebook_log.json",
         "reply_log": "results/replies/reply_log.json",
-        "config": "ceo_config.json"
+        "config": "ceo_config.json",
     }
 
     for key, path in files.items():
@@ -46,26 +47,35 @@ def calculate_channel_metrics(data: dict) -> dict:
         "email": ("email_log", "emails"),
         "whatsapp": ("wa_log", "messages"),
         "instagram": ("ig_log", "messages"),
-        "facebook": ("fb_log", "messages")
+        "facebook": ("fb_log", "messages"),
     }
+
+    # Today's metrics and week metrics are calculated below in a single pass
+    today = datetime.now().strftime("%Y-%m-%d")
+    week_start = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
 
     for channel, (log_key, entries_key) in channel_map.items():
         log = data.get(log_key, {})
         entries = log.get(entries_key, [])
-
         total = len(entries)
-        successful = sum(1 for e in entries if e.get("success"))
-        failed = sum(1 for e in entries if not e.get("success"))
 
-        # Today's metrics
-        today = datetime.now().strftime("%Y-%m-%d")
-        today_entries = [e for e in entries if e.get("date", "").startswith(today)]
-        today_sent = sum(1 for e in today_entries if e.get("success"))
+        successful = 0
+        failed = 0
+        today_sent = 0
+        week_sent = 0
 
-        # This week
-        week_start = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
-        week_entries = [e for e in entries if e.get("date", "") >= week_start]
-        week_sent = sum(1 for e in week_entries if e.get("success"))
+        # Optimization: Loop fusion to avoid multiple list comprehensions and O(N) passes over the log entries array
+        for e in entries:
+            is_success = e.get("success")
+            if is_success:
+                successful += 1
+                date_str = e.get("date", "")
+                if date_str.startswith(today):
+                    today_sent += 1
+                if date_str >= week_start:
+                    week_sent += 1
+            else:
+                failed += 1
 
         metrics[channel] = {
             "total_sent": successful,
@@ -74,7 +84,7 @@ def calculate_channel_metrics(data: dict) -> dict:
             "success_rate": round((successful / max(total, 1)) * 100, 1),
             "today_sent": today_sent,
             "week_sent": week_sent,
-            "last_sent": entries[-1].get("date") if entries else None
+            "last_sent": entries[-1].get("date") if entries else None,
         }
 
     return metrics
@@ -87,20 +97,23 @@ def calculate_reply_metrics(data: dict) -> dict:
 
     total = len(replies)
     by_intent = {}
+    by_status = {}
+
+    # Optimization: Loop fusion to compute both intent and status counts in a single O(N) pass
     for reply in replies:
         intent = reply.get("classification", {}).get("intent", "unknown")
         by_intent[intent] = by_intent.get(intent, 0) + 1
 
-    by_status = {}
-    for reply in replies:
         status = reply.get("status", "unknown")
         by_status[status] = by_status.get(status, 0) + 1
 
     # Calculate total messages sent for reply rate
     total_sent = 0
     for log_key, entries_key in [
-        ("email_log", "emails"), ("wa_log", "messages"),
-        ("ig_log", "messages"), ("fb_log", "messages")
+        ("email_log", "emails"),
+        ("wa_log", "messages"),
+        ("ig_log", "messages"),
+        ("fb_log", "messages"),
     ]:
         log = data.get(log_key, {})
         entries = log.get(entries_key, [])
@@ -112,9 +125,11 @@ def calculate_reply_metrics(data: dict) -> dict:
         "by_intent": by_intent,
         "by_status": by_status,
         "interested_count": by_intent.get("interested", 0),
-        "interest_rate_pct": round((by_intent.get("interested", 0) / max(total_sent, 1)) * 100, 2),
+        "interest_rate_pct": round(
+            (by_intent.get("interested", 0) / max(total_sent, 1)) * 100, 2
+        ),
         "pending_review": by_status.get("pending_review", 0),
-        "replied": by_status.get("replied", 0)
+        "replied": by_status.get("replied", 0),
     }
 
 
@@ -125,34 +140,47 @@ def calculate_lead_metrics(data: dict) -> dict:
         leads = []
 
     total = len(leads)
-    enriched = len([l for l in leads if l.get("enriched")])
-    with_email = len([l for l in leads if l.get("contact_email")])
-    with_wa = len([l for l in leads if l.get("contact_whatsapp")])
-    with_ig = len([l for l in leads if l.get("instagram", {}).get("found")])
-    with_fb = len([l for l in leads if l.get("facebook", {}).get("found")])
-    site_built = len([l for l in leads if l.get("site_built")])
 
-    # By status
+    enriched = 0
+    with_email = 0
+    with_wa = 0
+    with_ig = 0
+    with_fb = 0
+    site_built = 0
+
     by_status = {}
+    by_niche = {}
+    by_city = {}
+    scores = []
+
+    # Optimization: Loop fusion to compute multiple lead metrics (counts, status, niche, city, scores) in a single O(N) pass, avoiding 6+ list comprehensions
     for lead in leads:
+        if lead.get("enriched"):
+            enriched += 1
+        if lead.get("contact_email"):
+            with_email += 1
+        if lead.get("contact_whatsapp"):
+            with_wa += 1
+        if lead.get("instagram", {}).get("found"):
+            with_ig += 1
+        if lead.get("facebook", {}).get("found"):
+            with_fb += 1
+        if lead.get("site_built"):
+            site_built += 1
+
+        # By status
         status = lead.get("status", "active")
         by_status[status] = by_status.get(status, 0) + 1
 
-    # By niche
-    by_niche = {}
-    for lead in leads:
+        # By niche
         niche = lead.get("niche", "unknown")
         by_niche[niche] = by_niche.get(niche, 0) + 1
 
-    # By city
-    by_city = {}
-    for lead in leads:
+        # By city
         city = lead.get("city", "unknown")
         by_city[city] = by_city.get(city, 0) + 1
 
-    # Enrichment score distribution
-    scores = []
-    for lead in leads:
+        # Enrichment score distribution
         score_str = lead.get("enrichment_score", "0/8")
         try:
             scores.append(int(score_str.split("/")[0]))
@@ -174,7 +202,7 @@ def calculate_lead_metrics(data: dict) -> dict:
         "by_status": by_status,
         "by_niche": by_niche,
         "by_city": by_city,
-        "contactable": min(with_email, with_wa)
+        "contactable": min(with_email, with_wa),
     }
 
 
@@ -193,31 +221,37 @@ def calculate_revenue_metrics(data: dict) -> dict:
     full_price = services.get("full_package_ngn", 450000)
     retainer_price = services.get("monthly_retainer_ngn", 75000)
 
-    interested = [l for l in leads if l.get("status") == "interested"]
-    closed = [l for l in leads if l.get("status") == "closed"]
-
+    interested_count = 0
+    closed_count = 0
     # Pipeline value calculation
     pipeline_value = 0
-    for lead in interested:
-        niche = lead.get("niche", "")
-        niche_cfg = NICHES.get(niche, {})
-        pipeline_value += niche_cfg.get("avg_deal_ngn", full_price)
-
     # Actual revenue
-    actual_revenue = sum(l.get("deal_value_ngn", 0) for l in closed)
+    actual_revenue = 0
+
+    # Optimization: Loop fusion to combine 'interested' and 'closed' list comprehensions, pipeline value and actual revenue calculations into one O(N) pass
+    for lead in leads:
+        status = lead.get("status")
+        if status == "interested":
+            interested_count += 1
+            niche = lead.get("niche", "")
+            niche_cfg = NICHES.get(niche, {})
+            pipeline_value += niche_cfg.get("avg_deal_ngn", full_price)
+        elif status == "closed":
+            closed_count += 1
+            actual_revenue += lead.get("deal_value_ngn", 0)
 
     # Projected monthly retainer
-    projected_retainer = len(closed) * retainer_price
+    projected_retainer = closed_count * retainer_price
 
     return {
         "pipeline_value_ngn": pipeline_value,
         "actual_revenue_ngn": actual_revenue,
         "monthly_retainer_ngn": projected_retainer,
         "annual_projected_ngn": actual_revenue + (projected_retainer * 12),
-        "interested_leads": len(interested),
-        "closed_deals": len(closed),
-        "avg_deal_size_ngn": int(pipeline_value / max(len(interested), 1)),
-        "close_rate_pct": round((len(closed) / max(len(leads), 1)) * 100, 2)
+        "interested_leads": interested_count,
+        "closed_deals": closed_count,
+        "avg_deal_size_ngn": int(pipeline_value / max(interested_count, 1)),
+        "close_rate_pct": round((closed_count / max(len(leads), 1)) * 100, 2),
     }
 
 
@@ -237,12 +271,13 @@ def calculate_daily_trend(data: dict, days: int = 7) -> list:
             ("email", "email_log", "emails"),
             ("whatsapp", "wa_log", "messages"),
             ("instagram", "ig_log", "messages"),
-            ("facebook", "fb_log", "messages")
+            ("facebook", "fb_log", "messages"),
         ]:
             log = data.get(log_key, {})
             entries = log.get(entries_key, [])
             day_sent = sum(
-                1 for e in entries
+                1
+                for e in entries
                 if e.get("date", "").startswith(day) and e.get("success")
             )
             day_data[channel] = day_sent
@@ -250,7 +285,8 @@ def calculate_daily_trend(data: dict, days: int = 7) -> list:
         # Replies
         reply_log = data.get("reply_log", {})
         day_replies = sum(
-            1 for r in reply_log.get("replies", [])
+            1
+            for r in reply_log.get("replies", [])
             if r.get("date_received", "").startswith(day)
         )
         day_data["replies"] = day_replies
@@ -322,7 +358,12 @@ def generate_performance_report(save: bool = True) -> str:
   By Intent:"""
 
     for intent, count in reply_metrics.get("by_intent", {}).items():
-        icon = {"interested": "🔥", "not_interested": "❌", "question": "❓", "out_of_office": "📅"}.get(intent, "•")
+        icon = {
+            "interested": "🔥",
+            "not_interested": "❌",
+            "question": "❓",
+            "out_of_office": "📅",
+        }.get(intent, "•")
         report += f"\n    {icon} {intent}: {count}"
 
     report += f"""
@@ -351,7 +392,9 @@ def generate_performance_report(save: bool = True) -> str:
   🏆 TOP NICHES
   {line}"""
 
-    for niche, count in sorted(lead_metrics["by_niche"].items(), key=lambda x: x[1], reverse=True)[:5]:
+    for niche, count in sorted(
+        lead_metrics["by_niche"].items(), key=lambda x: x[1], reverse=True
+    )[:5]:
         report += f"\n  • {niche}: {count} leads"
 
     report += f"""
@@ -359,7 +402,9 @@ def generate_performance_report(save: bool = True) -> str:
   🌍 TOP CITIES
   {line}"""
 
-    for city, count in sorted(lead_metrics["by_city"].items(), key=lambda x: x[1], reverse=True)[:5]:
+    for city, count in sorted(
+        lead_metrics["by_city"].items(), key=lambda x: x[1], reverse=True
+    )[:5]:
         report += f"\n  • {city}: {count} leads"
 
     report += f"\n\n{'═'*60}\n"
@@ -377,7 +422,7 @@ def generate_performance_report(save: bool = True) -> str:
             "reply_metrics": reply_metrics,
             "lead_metrics": lead_metrics,
             "revenue_metrics": revenue_metrics,
-            "daily_trend": daily_trend
+            "daily_trend": daily_trend,
         }
         json_path = f"results/analytics/snapshot_{timestamp}.json"
         with open(json_path, "w", encoding="utf-8") as f:
@@ -393,7 +438,10 @@ if __name__ == "__main__":
 
     if "--campaign" in sys.argv:
         try:
-            from scale.campaign_manager import get_active_campaign, generate_campaign_report
+            from scale.campaign_manager import (
+                get_active_campaign,
+                generate_campaign_report,
+            )
         except ImportError:
             from campaign_manager import get_active_campaign, generate_campaign_report
         campaign = get_active_campaign()
